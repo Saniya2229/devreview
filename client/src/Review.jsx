@@ -48,6 +48,7 @@ export default function Review() {
         onToolCallResultEvent: ({ event }) => update((c) => ({ ...c, tool: c.tool && { ...c.tool, lines: event.content.split("\n").length } })),
       });
     } catch (error) {
+      if (/401/.test(error.message)) window.dispatchEvent(new Event("pullora:unauthorized"));
       update((c) => ({ ...c, messages: [...c.messages, { id: uid(), role: "assistant", content: `Sorry, the agent could not be reached.\n${error.message}` }] }));
     } finally {
       update((c) => ({ ...c, running: false, steps: c.steps.map((s) => ({ ...s, done: true })) }));
