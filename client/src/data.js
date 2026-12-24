@@ -18,10 +18,3 @@ export const reviews = [
   { pr: "#7 Add search", repo: "notes-api", tag: "None yet", tone: "t4", status: "Running", date: "18 Dec" },
   { pr: "#6 Fix typo", repo: "notes-api", tag: "Retry", tone: "t1", status: "Failed", date: "17 Dec" },
 ];
-
-export const repoList = [
-  { name: "devreview-test", lang: "JavaScript", tone: "t4", count: 1, on: false, manual: true },
-  { name: "shop-app", lang: "TypeScript", tone: "t3", count: 14, on: true },
-  { name: "portfolio", lang: "HTML", tone: "t2", count: 8, on: true },
-  { name: "notes-api", lang: "Python", tone: "t4", count: 4, on: false },
-];

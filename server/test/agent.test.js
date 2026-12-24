@@ -2,12 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HttpAgent } from "@ag-ui/client";
 import { createApp } from "../src/app.js";
+import { createSessions } from "../src/sessions.js";
 import { parseFinding } from "../src/tools.js";
 
 async function run(streamText, finding) {
-  const server = createApp({ streamText }).listen(0, "127.0.0.1");
+  const sessions = createSessions("test");
+  const cookie = `pullora_sid=${sessions.create({ token: "t", user: { login: "x" } }, 60000)}`;
+  const server = createApp({ streamText, sessions }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
-  const agent = new HttpAgent({ url: `http://127.0.0.1:${server.address().port}/agent` });
+  const agent = new HttpAgent({ url: `http://127.0.0.1:${server.address().port}/agent`, headers: { Cookie: cookie } });
   agent.addMessage({ id: "m1", role: "user", content: "Explain this simply" });
   const seen = { steps: [], tool: null, result: "" };
   try {
