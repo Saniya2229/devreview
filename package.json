@@ -4,6 +4,7 @@
   "scripts": {
     "setup": "npm install --prefix server && npm install --prefix client",
     "server": "npm run dev --prefix server",
-    "client": "npm run dev --prefix client"
+    "client": "npm run dev --prefix client",
+    "webhooks": "npm run smee --prefix server"
   }
 }

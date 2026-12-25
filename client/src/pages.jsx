@@ -157,6 +157,7 @@ function Connect({ user, installUrl }) {
 export function Repos({ user }) {
   const [state, setState] = useState({ status: "loading" });
   const [prefs, setPrefs] = useState(loadPrefs);
+  const [imp, setImp] = useState({ busy: false, text: "" });
   const load = useCallback(async () => {
     setState((s) => ({ ...s, status: "loading" }));
     try {
@@ -166,6 +167,17 @@ export function Repos({ user }) {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  async function importReviews() {
+    setImp({ busy: true, text: "" });
+    try {
+      const r = await api("/api/backfill", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) });
+      const problem = r.errors.length ? ` Could not import ${r.errors[0].repo}: ${r.errors[0].message}` : "";
+      setImp({ busy: false, text: `Imported ${r.imported} CodeRabbit ${r.imported === 1 ? "comment" : "comments"} from ${r.pulls} pull ${r.pulls === 1 ? "request" : "requests"}.${problem}` });
+    } catch (e) {
+      if (e.message !== "Signed out") setImp({ busy: false, text: e.message });
+    }
+  }
 
   const manual = (r) => !r.private && r.stars < 10;
   const isOn = (r) => prefs[r.id] ?? !manual(r);
@@ -189,9 +201,11 @@ export function Repos({ user }) {
         </div>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <button className="btn alt" onClick={load} disabled={state.status === "loading"}>Sync from GitHub</button>
+          {state.status === "ok" && <button className="btn alt" onClick={importReviews} disabled={imp.busy}>{imp.busy ? "Importing…" : "Import reviews"}</button>}
           {state.installUrl && <a className="btn" href={state.installUrl}>Add or remove on GitHub</a>}
         </div>
       </div>
+      {imp.text && <p role="status" className="warn" style={{ margin: 0 }}>{imp.text} <a href="/api/reviews" target="_blank" rel="noreferrer"><b>View saved data</b></a></p>}
       {state.status === "loading" && !state.repos && <p className="card empty mut" role="status">Loading repositories from GitHub…</p>}
       {state.status === "error" && (
         <p className="warn" role="alert" style={{ margin: 0 }}>{state.message} <button className="btn sm" onClick={load}>Try again</button></p>
