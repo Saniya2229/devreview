@@ -6,7 +6,10 @@ import "./index.css";
 
 const PUBLIC = ["login", "ended"];
 const PAGES = { dashboard: Dashboard, repos: Repos, review: Review, history: History };
-const getRoute = () => location.hash.replace(/^#\/?/, "") || "login";
+const getRoute = () => {
+  const [name, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  return { name: name || "login", params: new URLSearchParams(query) };
+};
 
 function App() {
   const [route, setRoute] = useState(getRoute);
@@ -25,13 +28,14 @@ function App() {
     };
   }, []);
 
-  const known = PUBLIC.includes(route) || route in PAGES;
+  const name = route.name;
+  const known = PUBLIC.includes(name) || name in PAGES;
   useEffect(() => {
     if (user === undefined) return;
-    if (user && (!known || PUBLIC.includes(route))) location.hash = "#/dashboard";
-    else if (!user && !PUBLIC.includes(route)) location.hash = expired.current ? "#/ended" : "#/login";
+    if (user && (!known || PUBLIC.includes(name))) location.hash = "#/dashboard";
+    else if (!user && !PUBLIC.includes(name)) location.hash = expired.current ? "#/ended" : "#/login";
     if (user) expired.current = false;
-  }, [user, route, known]);
+  }, [user, name, known]);
 
   async function signOut() {
     await fetch("/auth/logout", { method: "POST", headers: { "X-Requested-With": "pullora" } }).catch(() => {});
@@ -40,13 +44,13 @@ function App() {
   }
 
   if (user === undefined) return <p className="boot" role="status">Loading…</p>;
-  if (!user) return PUBLIC.includes(route) ? <Login ended={route === "ended"} /> : null;
-  const Page = PAGES[route];
+  if (!user) return PUBLIC.includes(name) ? <Login ended={name === "ended"} /> : null;
+  const Page = PAGES[name];
   if (!Page) return null;
   return (
     <div className="pg">
-      <Nav route={route} user={user} onSignOut={signOut} />
-      <Page user={user} />
+      <Nav route={name} user={user} onSignOut={signOut} />
+      <Page user={user} params={route.params} />
     </div>
   );
 }

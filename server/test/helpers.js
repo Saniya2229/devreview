@@ -6,13 +6,13 @@ import { createStore } from "../src/store.js";
 export const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 export const sign = (secret, text) => "sha256=" + createHmac("sha256", secret).update(text).digest("hex");
 
-export async function startApp(options = {}) {
+export async function startApp({ user = { login: "saniya" }, ...options } = {}) {
   const store = options.store ?? createStore();
   const sessions = createSessions("test");
   const server = createApp({ ...options, store, sessions }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const cookie = `pullora_sid=${sessions.create({ token: "tok", user: { login: "saniya" } }, 60000)}`;
+  const cookie = `pullora_sid=${sessions.create({ token: "tok", user }, 60000)}`;
   return { base, store, cookie, close: () => server.close() };
 }
 

@@ -7,7 +7,7 @@ const mine = new Set(["saniya/a"]);
 let app;
 before(async () => { process.env.GITHUB_WEBHOOK_SECRET = "whsec"; app = await startApp(); });
 after(() => { app.close(); delete process.env.GITHUB_WEBHOOK_SECRET; });
-const detail = () => app.store.get("saniya/a", 1);
+const detail = async () => app.store.get("saniya/a", 1);
 
 test("ping and signature checks", async () => {
   assert.equal((await send(app.base, "ping", { zen: "ok" })).status, 200);
@@ -19,18 +19,18 @@ test("ping and signature checks", async () => {
 
 test("saves CodeRabbit comments, updates them in place and removes deleted ones", async () => {
   assert.equal((await (await send(app.base, "pull_request_review_comment", inline("created"))).json()).saved, true);
-  assert.equal(detail().counts.inline, 1);
-  assert.equal(detail().title, "Add users");
-  assert.equal(detail().items[0].path, "users.js");
-  assert.equal(detail().items[0].line, 19);
+  assert.equal((await detail()).counts.inline, 1);
+  assert.equal((await detail()).title, "Add users");
+  assert.equal((await detail()).items[0].path, "users.js");
+  assert.equal((await detail()).items[0].line, 19);
 
   await send(app.base, "pull_request_review_comment", inline("edited", { body: "New text" }), { id: "d2" });
   await send(app.base, "pull_request_review_comment", inline("edited", { body: "New text" }), { id: "d2" }); // redelivery
-  assert.equal(detail().counts.inline, 1);
-  assert.equal(detail().items[0].body, "New text");
+  assert.equal((await detail()).counts.inline, 1);
+  assert.equal((await detail()).items[0].body, "New text");
 
   await send(app.base, "pull_request_review_comment", inline("deleted"));
-  assert.equal(detail().counts.inline, 0);
+  assert.equal((await detail()).counts.inline, 0);
 });
 
 test("ignores people, other bots and plain issues", async () => {
@@ -50,11 +50,11 @@ test("saves the summary comment, the review and the pull request", async () => {
     review: { id: 31, body: "Actionable comments posted: 3", state: "commented", user: bot, html_url: "https://github.com/r/31", submitted_at: "2026-12-24T10:02:00Z" },
   });
   await send(app.base, "pull_request", { action: "synchronize", repository, pull_request: { ...pull_request, title: "Add users v2" } });
-  assert.deepEqual(detail().counts, { inline: 0, reviews: 1, summaries: 1 });
-  assert.equal(detail().title, "Add users v2");
-  assert.equal(detail().author, "saniya");
-  assert.deepEqual(app.store.list(mine).map((p) => p.number), [1]);
-  assert.deepEqual(app.store.list(new Set(["someone/else"])), []);
+  assert.deepEqual((await detail()).counts, { inline: 0, reviews: 1, summaries: 1 });
+  assert.equal((await detail()).title, "Add users v2");
+  assert.equal((await detail()).author, "saniya");
+  assert.deepEqual((await app.store.list(mine)).map((p) => p.number), [1]);
+  assert.deepEqual(await app.store.list(new Set(["someone/else"])), []);
 });
 
 test("accepts the rewritten JSON that the smee.io helper forwards", async () => {
@@ -68,7 +68,7 @@ test("accepts the rewritten JSON that the smee.io helper forwards", async () => 
     body: rewritten,
   });
   assert.equal((await res.json()).saved, true);
-  assert.equal(detail().items.find((i) => i.id === 60).body, body);
+  assert.equal((await detail()).items.find((i) => i.id === 60).body, body);
   assert.ok(bodyForms(rewritten).includes(original));
 });
 

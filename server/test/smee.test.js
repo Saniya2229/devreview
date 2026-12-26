@@ -21,8 +21,8 @@ test("a real smee-client delivers a signed event to the webhook route", async ()
   const client = new SmeeClient({ source: `http://127.0.0.1:${fake.address().port}/chan`, target: `${app.base}/webhooks/github`, logger: quiet });
   try {
     await client.start();
-    for (let i = 0; i < 50 && !app.store.get("saniya/a", 1); i++) await new Promise((r) => setTimeout(r, 100));
-    assert.equal(app.store.get("saniya/a", 1)?.items[0].body, "<details>a & b</details>");
+    for (let i = 0; i < 50 && !(await app.store.get("saniya/a", 1)); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await app.store.get("saniya/a", 1))?.items[0].body, "<details>a & b</details>");
   } finally {
     await client.stop();
     fake.closeAllConnections();
