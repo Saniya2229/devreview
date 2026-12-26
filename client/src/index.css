@@ -54,3 +54,5 @@ a.btn{display:inline-block}.boot{padding:40px;text-align:center}
 .ok{display:flex;gap:12px;align-items:center}.ok i{width:12px;height:12px;border-radius:50%;background:#1B7F99;flex:none}
 .rp{grid-template-columns:1fr 110px 150px 150px 60px}
 @media(max-width:1000px){.cn{grid-template-columns:minmax(0,1fr)}}
+.ft.min{background:#8ECAE6}.cb.txt{white-space:normal;line-height:1.4}
+.sel{margin-top:4px;max-width:100%;padding:10px 16px;border:2px solid #C9DCE3;border-radius:999px;background:#fff;color:#023047;font:500 15px 'DM Sans',sans-serif}

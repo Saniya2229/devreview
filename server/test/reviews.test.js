@@ -45,8 +45,8 @@ let app, store;
 before(async () => {
   Object.assign(process.env, { GITHUB_APP_ID: "123", GITHUB_PRIVATE_KEY: pem.replace(/\n/g, "\\n") });
   store = createStore();
-  store.upsertItem("saniya/a", 1, "inline", { id: 1, body: "x" }, { title: "Visible" });
-  store.upsertItem("other/secret", 4, "inline", { id: 2, body: "x" }, { title: "Hidden" });
+  await store.upsertItem("saniya/a", 1, "inline", { id: 1, body: "x" }, { title: "Visible" });
+  await store.upsertItem("other/secret", 4, "inline", { id: 2, body: "x" }, { title: "Hidden" });
   app = await startApp({ fetchImpl: fakeGithub(), store });
 });
 after(() => { app.close(); delete process.env.GITHUB_APP_ID; delete process.env.GITHUB_PRIVATE_KEY; });
@@ -69,11 +69,11 @@ test("import brings in CodeRabbit comments only, and twice gives the same result
   assert.equal((await post({ repo: "other/secret" })).status, 404);
   const first = await (await post({ repo: "saniya/a" })).json();
   assert.deepEqual([first.repos, first.pulls, first.imported, first.errors], [1, 1, 3, []]);
-  const counts = () => store.get("saniya/a", 1).counts;
-  assert.deepEqual(counts(), { inline: 2, reviews: 1, summaries: 1 }); // 1 earlier + 1 imported inline
+  const counts = async () => (await store.get("saniya/a", 1)).counts;
+  assert.deepEqual(await counts(), { inline: 2, reviews: 1, summaries: 1 }); // 1 earlier + 1 imported inline
   await post({ all: true });
-  assert.deepEqual(counts(), { inline: 2, reviews: 1, summaries: 1 });
-  assert.equal(store.get("saniya/a", 1).title, "Add users");
+  assert.deepEqual(await counts(), { inline: 2, reviews: 1, summaries: 1 });
+  assert.equal((await store.get("saniya/a", 1)).title, "Add users");
   assert.equal(calls.filter((c) => c.endsWith("/access_tokens")).length, 1, "the installation token is reused");
 });
 
@@ -99,7 +99,8 @@ test("private key loading gives clear errors", () => {
 });
 
 test("the setup check reports what is right and what is wrong", async () => {
-  const env = { GEMINI_API_KEY: "k", GITHUB_APP_SLUG: "pullorakash", GITHUB_CLIENT_ID: "c", GITHUB_CLIENT_SECRET: "s", GITHUB_APP_ID: "123", GITHUB_WEBHOOK_SECRET: "w", SMEE_URL: "https://smee.io/abc", GITHUB_PRIVATE_KEY: pem };
+  const env = { GEMINI_API_KEY: "k", GITHUB_APP_SLUG: "pullorakash", GITHUB_CLIENT_ID: "c", GITHUB_CLIENT_SECRET: "s", GITHUB_APP_ID: "123", GITHUB_WEBHOOK_SECRET: "w", SMEE_URL: "https://smee.io/abc", DATABASE_URL: "postgresql://x", SESSION_SECRET: "s", GITHUB_PRIVATE_KEY: pem };
+  const dbCheck = async () => ({ name: "neondb", version: "16.4", tables: true });
   const events = ["pull_request", "pull_request_review", "pull_request_review_comment", "issue_comment"];
   const mock = (appInfo) => async (url) => {
     const p = new URL(url).pathname;
@@ -109,11 +110,15 @@ test("the setup check reports what is right and what is wrong", async () => {
     if (p === "/api/health") return json({ webhookConfigured: true });
     throw new Error(p);
   };
-  const good = await runChecks({ env, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events, permissions: { pull_requests: "write" } }) });
+  const good = await runChecks({ env, dbCheck, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events, permissions: { pull_requests: "write" } }) });
   assert.deepEqual(good.filter((r) => !r.ok), []);
-  const bad = await runChecks({ env, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events: ["pull_request"], permissions: { pull_requests: "read" } }) });
+  const bad = await runChecks({ env, dbCheck, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events: ["pull_request"], permissions: { pull_requests: "read" } }) });
   assert.deepEqual(bad.filter((r) => !r.ok).map((r) => r.label), ["App listens to the 4 pull request events", "Pull requests permission is Read and write"]);
   assert.match(bad.find((r) => !r.ok).hint, /issue_comment/);
-  const empty = await runChecks({ env: {}, fetchImpl: mock({}) });
+  const empty = await runChecks({ env: {}, dbCheck, fetchImpl: mock({}) });
+  const noTables = await runChecks({ env, fetchImpl: mock({ events }), dbCheck: async () => ({ name: "n", version: "16", tables: false }) });
+  assert.ok(noTables.some((r) => !r.ok && r.label === "Database tables exist" && /npm run server/.test(r.hint)));
+  const badDb = await runChecks({ env, fetchImpl: mock({ events }), dbCheck: async () => { throw Object.assign(new Error("x"), { code: "28P01" }); } });
+  assert.match(badDb.find((r) => !r.ok && r.label === "Database answers").hint, /password/);
   assert.ok(empty.some((r) => !r.ok && r.label.includes("SMEE_URL")));
 });

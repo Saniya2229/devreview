@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api.js";
-import { reviews } from "./data.js";
+import { useEffect, useRef, useState } from "react";
+import { api, useApi } from "./api.js";
+import { dateOf, reviewLink, statusOf, tagOf } from "./util.js";
 
 const links = [["dashboard", "Dashboard"], ["repos", "Repositories"], ["review", "Review"], ["history", "History"]];
-const SAMPLE = "Sample data: real reviews arrive in Phase 5.";
 
 export function Logo({ big }) {
   return (
@@ -98,36 +97,55 @@ export function Login({ ended }) {
   );
 }
 
-const PrName = ({ r }) => (r.link ? <a href="#/review"><b>{r.pr}</b></a> : <b>{r.pr}</b>);
+const Loading = ({ what }) => <p className="card empty mut" role="status">Loading {what}…</p>;
+const Failed = ({ message, retry }) => (
+  <p className="warn" role="alert" style={{ margin: 0 }}>{message} <button className="btn sm" onClick={retry}>Try again</button></p>
+);
+const NoReviews = () => (
+  <p className="card empty mut">
+    No CodeRabbit reviews are saved yet. Open a pull request, or press <b>Import reviews</b> on the <a href="#/repos"><b>Repositories</b></a> page.
+  </p>
+);
 
 export function Dashboard({ user }) {
-  const tiles = [["Repositories", 4, "#1B7F99", "#fff"], ["Reviews this week", 27, "#023047", "#fff"], ["Critical issues", 3, "#FB8500", "#023047"], ["Waiting for review", 2, "#FFB703", "#023047"]];
+  const { status, data, message, reload } = useApi("/api/dashboard");
+  const tiles = data && [
+    ["Repositories", data.repositories, "#1B7F99", "#fff"],
+    ["Reviews this week", data.reviewedThisWeek, "#023047", "#fff"],
+    ["Serious issues", data.serious, "#FB8500", "#023047"],
+    ["Waiting for review", data.waiting, "#FFB703", "#023047"],
+  ];
   return (
     <main style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <div className="row">
-        <div><h1>Welcome back, {user.login}</h1><div className="mut">{SAMPLE}</div></div>
+        <div><h1>Welcome back, {user.login}</h1><div className="mut">Critical and major findings count as serious issues.</div></div>
         <a className="btn" href="#/repos">Connect repository</a>
       </div>
-      <div className="tiles">
-        {tiles.map(([label, n, bg, color]) => (
-          <div key={label} className="tile" style={{ background: bg, color }}><span>{label}</span><b>{n}</b></div>
-        ))}
-      </div>
-      <section className="card">
-        <h2>Recent reviews</h2>
-        {reviews.slice(0, 4).map((r) => (
-          <div key={r.pr} className="rv">
-            <PrName r={r} /><span className="mut">{r.repo}</span>
-            <span><span className={"tag " + r.tone}>{r.tag}</span></span><span className="mut">{r.status}</span>
+      {status === "loading" && !data && <Loading what="your dashboard" />}
+      {status === "error" && <Failed message={message} retry={reload} />}
+      {data && (
+        <>
+          <div className="tiles">
+            {tiles.map(([label, n, bg, color]) => (
+              <div key={label} className="tile" style={{ background: bg, color }}><span>{label}</span><b>{n}</b></div>
+            ))}
           </div>
-        ))}
-      </section>
+          {data.recent.length === 0 ? <NoReviews /> : (
+            <section className="card">
+              <h2>Recent reviews</h2>
+              {data.recent.map((p) => (
+                <div key={p.repo + p.number} className="rv">
+                  <a href={reviewLink(p)}><b>#{p.number} {p.title ?? "Pull request"}</b></a><span className="mut">{p.repo}</span>
+                  <span><span className={"tag " + tagOf(p).tone}>{tagOf(p).text}</span></span><span className="mut">{statusOf(p)}</span>
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+      )}
     </main>
   );
 }
-
-const PREFS = "pullora.autoReview";
-const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS)) ?? {}; } catch { return {}; } };
 
 function Connect({ user, installUrl }) {
   const steps = [["Install the Pullora app on GitHub", "GitHub asks which account to use."], ["Choose the repositories to review", "Pick all of them, or only a few."], ["Come back here", "Your repositories appear automatically."]];
@@ -155,64 +173,64 @@ function Connect({ user, installUrl }) {
 }
 
 export function Repos({ user }) {
-  const [state, setState] = useState({ status: "loading" });
-  const [prefs, setPrefs] = useState(loadPrefs);
+  const repos = useApi("/api/repos");
+  const saved = useApi("/api/prefs");
+  const [local, setLocal] = useState({});
   const [imp, setImp] = useState({ busy: false, text: "" });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, status: "loading" }));
-    try {
-      setState({ status: "ok", ...(await api("/api/repos")) });
-    } catch (e) {
-      if (e.message !== "Signed out") setState({ status: "error", message: e.message });
-    }
-  }, []);
-  useEffect(() => { load(); }, [load]);
+  const [problem, setProblem] = useState("");
 
   async function importReviews() {
     setImp({ busy: true, text: "" });
     try {
       const r = await api("/api/backfill", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) });
-      const problem = r.errors.length ? ` Could not import ${r.errors[0].repo}: ${r.errors[0].message}` : "";
-      setImp({ busy: false, text: `Imported ${r.imported} CodeRabbit ${r.imported === 1 ? "comment" : "comments"} from ${r.pulls} pull ${r.pulls === 1 ? "request" : "requests"}.${problem}` });
+      const issue = r.errors.length ? ` Could not import ${r.errors[0].repo}: ${r.errors[0].message}` : "";
+      setImp({ busy: false, text: `Imported ${r.imported} CodeRabbit ${r.imported === 1 ? "comment" : "comments"} from ${r.pulls} pull ${r.pulls === 1 ? "request" : "requests"}.${issue}` });
     } catch (e) {
       if (e.message !== "Signed out") setImp({ busy: false, text: e.message });
     }
   }
 
   const manual = (r) => !r.private && r.stars < 10;
+  const prefs = { ...(saved.data?.autoReview ?? {}), ...local };
   const isOn = (r) => prefs[r.id] ?? !manual(r);
-  const toggle = (r) => {
-    const next = { ...prefs, [r.id]: !isOn(r) };
-    setPrefs(next);
-    try { localStorage.setItem(PREFS, JSON.stringify(next)); } catch { /* storage may be blocked */ }
-  };
+  async function toggle(r) {
+    const next = !isOn(r);
+    setProblem("");
+    setLocal((l) => ({ ...l, [r.id]: next }));
+    try {
+      await api("/api/prefs/auto-review", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: r.id, enabled: next }) });
+    } catch (e) {
+      setLocal((l) => ({ ...l, [r.id]: !next }));
+      if (e.message !== "Signed out") setProblem(`Could not save the switch for ${r.name}: ${e.message}`);
+    }
+  }
   const note = (r) => (isOn(r) ? "Reviews every new pull request" : manual(r) ? "Needs a manual trigger: fewer than 10 stars" : "Paused");
 
-  if (state.status === "ok" && state.repos.length === 0) return <Connect user={user} installUrl={state.installUrl} />;
-  const syncedAt = state.syncedAt && new Date(state.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const data = repos.data;
+  if (repos.status === "ok" && data.repos.length === 0) return <Connect user={user} installUrl={data.installUrl} />;
+  const syncedAt = data && new Date(data.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
     <main style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <div className="row">
         <div>
           <h1>Repositories</h1>
           <div className="mut">
-            {state.status === "ok" ? `${state.repos.length} ${state.repos.length === 1 ? "repository" : "repositories"} synced from GitHub at ${syncedAt}.` : "Choose where your agent reviews pull requests."}
+            {data ? `${data.repos.length} ${data.repos.length === 1 ? "repository" : "repositories"} synced from GitHub at ${syncedAt}.` : "Choose where your agent reviews pull requests."}
           </div>
         </div>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <button className="btn alt" onClick={load} disabled={state.status === "loading"}>Sync from GitHub</button>
-          {state.status === "ok" && <button className="btn alt" onClick={importReviews} disabled={imp.busy}>{imp.busy ? "Importing…" : "Import reviews"}</button>}
-          {state.installUrl && <a className="btn" href={state.installUrl}>Add or remove on GitHub</a>}
+          <button className="btn alt" onClick={repos.reload} disabled={repos.status === "loading"}>Sync from GitHub</button>
+          {data && <button className="btn alt" onClick={importReviews} disabled={imp.busy}>{imp.busy ? "Importing…" : "Import reviews"}</button>}
+          {data?.installUrl && <a className="btn" href={data.installUrl}>Add or remove on GitHub</a>}
         </div>
       </div>
-      {imp.text && <p role="status" className="warn" style={{ margin: 0 }}>{imp.text} <a href="/api/reviews" target="_blank" rel="noreferrer"><b>View saved data</b></a></p>}
-      {state.status === "loading" && !state.repos && <p className="card empty mut" role="status">Loading repositories from GitHub…</p>}
-      {state.status === "error" && (
-        <p className="warn" role="alert" style={{ margin: 0 }}>{state.message} <button className="btn sm" onClick={load}>Try again</button></p>
-      )}
-      {state.repos && (
+      {imp.text && <p role="status" className="warn" style={{ margin: 0 }}>{imp.text} <a href="#/history"><b>See history</b></a></p>}
+      {problem && <p role="alert" className="warn" style={{ margin: 0 }}>{problem}</p>}
+      {repos.status === "loading" && !data && <Loading what="repositories from GitHub" />}
+      {repos.status === "error" && <Failed message={repos.message} retry={repos.reload} />}
+      {data && (
         <section className="card">
-          {state.repos.map((r) => (
+          {data.repos.map((r) => (
             <div key={r.id} className="rp">
               <div><b>{r.name}</b><div className="mut">{note(r)}</div></div>
               <span><span className={"tag " + (r.private ? "t4" : "t3")}>{r.private ? "Private" : "Public"}</span></span>
@@ -228,29 +246,39 @@ export function Repos({ user }) {
 }
 
 export function History() {
+  const { status, data, message, reload } = useApi("/api/reviews");
   const [filter, setFilter] = useState("All");
-  const rows = reviews.filter((r) => filter === "All" || r.status === filter);
+  const all = data?.reviews ?? [];
+  const rows = all.filter((p) => filter === "All" || (filter === "Done") === (statusOf(p) === "Done"));
   return (
     <main style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <div className="row">
-        <div><h1>Review history</h1><div className="mut">{SAMPLE}</div></div>
+        <div><h1>Review history</h1><div className="mut">Every pull request your agent has seen.</div></div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          {["All", "Done", "Running", "Failed"].map((f) => (
+          {["All", "Done", "Waiting"].map((f) => (
             <button key={f} className={"pill" + (filter === f ? " on" : "")} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>
           ))}
         </div>
       </div>
-      <section className="card tw">
-        <table>
-          <thead><tr><th>Date</th><th>Repository</th><th>Pull request</th><th>Status</th><th>Issues</th></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.pr}><td>{r.date}</td><td>{r.repo}</td><td><PrName r={r} /></td><td>{r.status}</td><td><span className={"tag " + r.tone}>{r.tag}</span></td></tr>
-            ))}
-          </tbody>
-        </table>
-        {rows.length === 0 && <p className="empty mut">No reviews with this status.</p>}
-      </section>
+      {status === "loading" && !data && <Loading what="history" />}
+      {status === "error" && <Failed message={message} retry={reload} />}
+      {data && all.length === 0 && <NoReviews />}
+      {data && all.length > 0 && (
+        <section className="card tw">
+          <table>
+            <thead><tr><th>Date</th><th>Repository</th><th>Pull request</th><th>Status</th><th>Issues</th></tr></thead>
+            <tbody>
+              {rows.map((p) => (
+                <tr key={p.repo + p.number}>
+                  <td>{dateOf(p.updatedAt)}</td><td>{p.repo}</td><td><a href={reviewLink(p)}><b>#{p.number} {p.title ?? "Pull request"}</b></a></td>
+                  <td>{statusOf(p)}</td><td><span className={"tag " + tagOf(p).tone}>{tagOf(p).text}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length === 0 && <p className="empty mut">No pull requests with this status.</p>}
+        </section>
+      )}
     </main>
   );
 }

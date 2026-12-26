@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { HttpAgent } from "@ag-ui/client";
 import { createApp } from "../src/app.js";
 import { createSessions } from "../src/sessions.js";
-import { parseFinding } from "../src/tools.js";
+import { parseFinding } from "../src/agent.js";
 
 async function run(streamText, finding) {
   const sessions = createSessions("test");
@@ -12,12 +12,11 @@ async function run(streamText, finding) {
   await new Promise((resolve) => server.once("listening", resolve));
   const agent = new HttpAgent({ url: `http://127.0.0.1:${server.address().port}/agent`, headers: { Cookie: cookie } });
   agent.addMessage({ id: "m1", role: "user", content: "Explain this simply" });
-  const seen = { steps: [], tool: null, result: "" };
+  const seen = { steps: [], tools: 0 };
   try {
     await agent.runAgent({ forwardedProps: { finding } }, {
       onStepStartedEvent: ({ event }) => seen.steps.push(event.stepName),
-      onToolCallEndEvent: ({ toolCallName, toolCallArgs }) => (seen.tool = { toolCallName, toolCallArgs }),
-      onToolCallResultEvent: ({ event }) => (seen.result = event.content),
+      onToolCallStartEvent: () => seen.tools++,
     });
   } finally {
     server.close();
@@ -26,22 +25,17 @@ async function run(streamText, finding) {
   return seen;
 }
 
-const finding = { file: "users.js", line: 19, title: "Loop runs one step too far" };
+const finding = { file: "users.js", line: 19, title: "Loop runs one step too far", severity: "Major", body: "Stop before scores.length. Use i < scores.length." };
 
-test("reads the code, shows steps and streams the answer", async () => {
+test("loads the finding, shows steps and streams the answer", async () => {
   const seen = await run(async function* ({ systemInstruction }) {
-    assert.ok(systemInstruction.includes("i <= scores.length"));
+    assert.ok(systemInstruction.includes("Use i < scores.length."));
+    assert.ok(systemInstruction.includes("Major"));
     yield "Use ";
     yield "<.";
   }, finding);
-  assert.deepEqual(seen.steps, [
-    "Loaded finding, users.js line 19",
-    "Read users.js, lines 15 to 23",
-    "Writing a simple answer",
-  ]);
-  assert.equal(seen.tool.toolCallName, "readFile");
-  assert.deepEqual(seen.tool.toolCallArgs, { file: "users.js", from: 15, to: 23 });
-  assert.equal(seen.result.split("\n").length, 9);
+  assert.deepEqual(seen.steps, ["Loaded finding, users.js line 19", "Writing a simple answer"]);
+  assert.equal(seen.tools, 0);
   assert.equal(seen.answer, "Use <.");
 });
 
@@ -52,8 +46,12 @@ test("an AI error becomes a message in the chat", async () => {
   assert.ok(seen.answer.includes("quota reached"));
 });
 
-test("only the known sample file can be read", () => {
-  assert.equal(parseFinding({ file: "../../.env", line: 1 }), null);
-  assert.equal(parseFinding({ file: "users.js", line: 0 }), null);
-  assert.ok(parseFinding(finding));
+test("the finding sent by the browser is checked and trimmed", () => {
+  assert.equal(parseFinding(null), null);
+  assert.equal(parseFinding({ file: "x.js", line: 3 }), null); // no title
+  const f = parseFinding({ file: "x.js", line: -4, title: "T", body: "b".repeat(9000), severity: 5 });
+  assert.equal(f.line, null);
+  assert.equal(f.body.length, 4000);
+  assert.equal(f.severity, "");
+  assert.equal(parseFinding({ title: "Only a title" }).file, "");
 });

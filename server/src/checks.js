@@ -1,15 +1,33 @@
 import { appReady } from "./config.js";
 import { createAppAuth, loadPrivateKey } from "./appAuth.js";
+import { createDb, explainDbError } from "./db.js";
 
 const NEEDED_EVENTS = ["pull_request", "pull_request_review", "pull_request_review_comment", "issue_comment"];
 
+async function defaultDbCheck(env) {
+  const db = createDb(env.DATABASE_URL);
+  try {
+    const { rows } = await db.query(`SELECT current_database() AS name, split_part(version(), ' ', 2) AS version, to_regclass('public.pull_requests') AS tables`);
+    return { name: rows[0].name, version: rows[0].version, tables: Boolean(rows[0].tables) };
+  } finally {
+    await db.close();
+  }
+}
+
 // Each check returns { ok, label, hint }. Nothing here prints secrets.
-export async function runChecks({ env = process.env, fetchImpl = fetch } = {}) {
+export async function runChecks({ env = process.env, fetchImpl = fetch, dbCheck = defaultDbCheck } = {}) {
   const out = [];
   const add = (ok, label, hint = "") => out.push({ ok, label, hint });
-  const need = ["GEMINI_API_KEY", "GITHUB_APP_SLUG", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_APP_ID", "GITHUB_WEBHOOK_SECRET", "SMEE_URL"];
+  const need = ["GEMINI_API_KEY", "GITHUB_APP_SLUG", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_APP_ID", "GITHUB_WEBHOOK_SECRET", "SMEE_URL", "DATABASE_URL", "SESSION_SECRET"];
   for (const name of need) add(Boolean(env[name]), `.env has ${name}`, `Add ${name}= to the .env file`);
   add(Boolean(env.GITHUB_PRIVATE_KEY || env.GITHUB_PRIVATE_KEY_PATH), ".env has GITHUB_PRIVATE_KEY_PATH", "Add GITHUB_PRIVATE_KEY_PATH=secrets/pullora.pem");
+  if (env.DATABASE_URL) {
+    try {
+      const info = await dbCheck(env);
+      add(true, `Database answers (PostgreSQL ${info.version}, database "${info.name}")`);
+      add(info.tables, "Database tables exist", "Start the server once with: npm run server (it creates the tables)");
+    } catch (e) { add(false, "Database answers", explainDbError(e)); }
+  }
   if (!appReady(env)) return out;
 
   try { loadPrivateKey(env); add(true, "Private key file is valid"); } catch (e) { add(false, "Private key file is valid", e.message); return out; }

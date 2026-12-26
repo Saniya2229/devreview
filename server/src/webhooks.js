@@ -24,13 +24,13 @@ export function verifySignature(secret, raw, header) {
 
 const isBot = (user, bot) => user?.login?.toLowerCase() === bot.toLowerCase();
 
-export function handleEvent(event, p, store, bot) {
+export async function handleEvent(event, p, store, bot) {
   const repo = p.repository?.full_name;
   if (!repo) return null;
 
   if (event === "pull_request" && p.pull_request) {
     const x = p.pull_request;
-    store.upsertPr(repo, x.number, {
+    await store.upsertPr(repo, x.number, {
       title: x.title, author: x.user?.login, url: x.html_url, headSha: x.head?.sha,
       state: x.merged ? "merged" : x.state,
     });
@@ -39,7 +39,7 @@ export function handleEvent(event, p, store, bot) {
 
   if (event === "pull_request_review" && isBot(p.review?.user, bot)) {
     const x = p.review;
-    store.upsertItem(repo, p.pull_request.number, "review",
+    await store.upsertItem(repo, p.pull_request.number, "review",
       { id: x.id, body: x.body, url: x.html_url, state: x.state, createdAt: x.submitted_at },
       { title: p.pull_request.title, url: p.pull_request.html_url });
     return `${repo}#${p.pull_request.number} CodeRabbit review ${p.action}`;
@@ -48,10 +48,10 @@ export function handleEvent(event, p, store, bot) {
   if (event === "pull_request_review_comment" && isBot(p.comment?.user, bot)) {
     const x = p.comment, n = p.pull_request.number;
     if (p.action === "deleted") {
-      store.removeItem(repo, n, "inline", x.id);
+      await store.removeItem(repo, n, "inline", x.id);
       return `${repo}#${n} CodeRabbit comment deleted`;
     }
-    store.upsertItem(repo, n, "inline",
+    await store.upsertItem(repo, n, "inline",
       { id: x.id, body: x.body, url: x.html_url, path: x.path, line: x.line ?? x.original_line ?? null, createdAt: x.created_at, updatedAt: x.updated_at },
       { title: p.pull_request.title, url: p.pull_request.html_url });
     return `${repo}#${n} CodeRabbit comment ${p.action} on ${x.path}`;
@@ -60,10 +60,10 @@ export function handleEvent(event, p, store, bot) {
   if (event === "issue_comment" && p.issue?.pull_request && isBot(p.comment?.user, bot)) {
     const x = p.comment, n = p.issue.number;
     if (p.action === "deleted") {
-      store.removeItem(repo, n, "summary", x.id);
+      await store.removeItem(repo, n, "summary", x.id);
       return `${repo}#${n} CodeRabbit summary deleted`;
     }
-    store.upsertItem(repo, n, "summary",
+    await store.upsertItem(repo, n, "summary",
       { id: x.id, body: x.body, url: x.html_url, createdAt: x.created_at, updatedAt: x.updated_at },
       { title: p.issue.title, url: p.issue.pull_request.html_url ?? p.issue.html_url });
     return `${repo}#${n} CodeRabbit summary ${p.action}`;
@@ -72,7 +72,7 @@ export function handleEvent(event, p, store, bot) {
 }
 
 export function webhookHandler({ store }) {
-  return (req, res) => {
+  return async (req, res) => {
     const { webhookSecret, botLogin } = getConfig();
     if (!webhookSecret) {
       console.warn("[webhook] GITHUB_WEBHOOK_SECRET is not set in .env");
@@ -92,7 +92,7 @@ export function webhookHandler({ store }) {
       return res.status(200).json({ pong: true });
     }
     try {
-      const done = handleEvent(event, payload, store, botLogin);
+      const done = await handleEvent(event, payload, store, botLogin);
       console.log(done ? `[webhook] saved: ${done}` : `[webhook] ignored: ${event}${payload.action ? " " + payload.action : ""}`);
       res.status(202).json({ saved: Boolean(done) });
     } catch (error) {
