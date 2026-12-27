@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createDb, migrate, normalizeUrl } from "../src/db.js";
 import { createDbPrefs } from "../src/prefs.js";
 import { createDbStore } from "../src/dbStore.js";
+import { createDbChats, createMemoryChats } from "../src/chats.js";
 import { createSessions, decrypt, encrypt } from "../src/sessions.js";
 import { createStore } from "../src/store.js";
 import { createMemoryPrefs } from "../src/prefs.js";
@@ -37,7 +38,7 @@ test("secrets are encrypted and cannot be read with another key", () => {
 });
 
 test("migrations create the tables once", { skip }, async () => {
-  assert.deepEqual(await migrate(db), ["001_init"]);
+  assert.deepEqual(await migrate(db), ["001_init", "002_chat_messages"]);
   assert.deepEqual(await migrate(db), []);
 });
 
@@ -177,3 +178,28 @@ test("database trouble gives a short error, not a crash or a stack trace", async
     assert.equal((await fetch(app.base + "/api/health")).status, 200);
   } finally { app.close(); }
 });
+
+const chatKinds = [["memory", () => createMemoryChats(), false], ["database", () => createDbChats(db), skip]];
+for (const [name, make, skipThis] of chatKinds) {
+  test(`${name} chats: saved per person, pull request and finding`, { skip: skipThis }, async () => {
+    const chats = make();
+    const user = name === "memory" ? 11 : 777001; // a new person each time, so tests never meet old data
+    const repo = `Chat/${name}-${Date.now()}`;
+    assert.deepEqual(await chats.load(user, repo, 1, 5), []);
+    await chats.append(user, "sam", repo, 1, 5, [{ role: "user", content: "q1" }, { role: "assistant", content: "a1" }]);
+    await chats.append(user, "sam", repo.toUpperCase(), 1, 5, [{ role: "user", content: "q2" }, { role: "assistant", content: "a2" }]);
+    assert.deepEqual((await chats.load(user, repo, 1, 5)).map((m) => m.content), ["q1", "a1", "q2", "a2"]);
+    assert.deepEqual(await chats.load(user, repo, 1, 6), [], "another finding");
+    assert.deepEqual(await chats.load(user, repo, 2, 5), [], "another pull request");
+    assert.deepEqual(await chats.load(user + 1, repo, 1, 5), [], "another person");
+    await chats.append(user, "sam", repo, 1, 0, [{ role: "user", content: "x".repeat(9000) }, { role: "assistant", content: "ok" }]);
+    assert.equal((await chats.load(user, repo, 1, 0))[0].content.length, 4000);
+    for (let i = 0; i < 110; i++) await chats.append(user, "sam", repo, 3, 1, [{ role: "user", content: `q${i}` }, { role: "assistant", content: `a${i}` }]);
+    const long = await chats.load(user, repo, 3, 1);
+    assert.equal(long.length, 40, "only the latest messages are sent back");
+    assert.equal(long.at(-1).content, "a109");
+    await chats.clear(user, repo, 1, 5);
+    assert.deepEqual(await chats.load(user, repo, 1, 5), []);
+    assert.equal((await chats.load(user, repo, 1, 0)).length, 2, "other conversations stay");
+  });
+}

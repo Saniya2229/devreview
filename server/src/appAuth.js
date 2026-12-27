@@ -34,12 +34,20 @@ export function createAppAuth({ fetchImpl = fetch, env = process.env } = {}) {
     if (!res.ok) throw Object.assign(new Error(`GitHub answered ${res.status} for ${method} ${path.split("?")[0]}`), { status: res.status });
     return res.json();
   }
+  async function text(path, token, accept = "application/vnd.github.raw+json") {
+    const res = await fetchImpl(API + path, {
+      headers: { Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "pullora" },
+    });
+    if (!res.ok) throw Object.assign(new Error(`GitHub answered ${res.status} for GET ${path.split("?")[0]}`), { status: res.status });
+    return res.text();
+  }
   const asApp = (path, method) => call(path, appJwt(String(env.GITHUB_APP_ID), loadPrivateKey(env)), method);
 
   return {
     isConfigured: () => appReady(env),
     asApp,
     request: call,
+    text,
     async pages(path, token, maxPages = 5) {
       const all = [];
       for (let page = 1; page <= maxPages; page++) {

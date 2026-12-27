@@ -40,6 +40,7 @@ export async function runChecks({ env = process.env, fetchImpl = fetch, dbCheck 
     const missing = NEEDED_EVENTS.filter((e) => !app.events?.includes(e));
     add(missing.length === 0, "App listens to the 4 pull request events", `Tick these under Permissions & events > Subscribe to events: ${missing.join(", ")}`);
     add(app.permissions?.pull_requests === "write", "Pull requests permission is Read and write", "Set it under Permissions & events");
+    add(["read", "write"].includes(app.permissions?.contents), "Contents permission lets the agent read code", "Set Contents to Read-only under Permissions & events, save, then accept the new permission at github.com/settings/installations");
   } catch (e) {
     add(false, "GitHub accepts your App ID and key", `${e.message}. Check GITHUB_APP_ID and that the .pem belongs to this app`);
     return out;

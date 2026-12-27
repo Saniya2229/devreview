@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { "X-Requested-With": "pullora", ...options.headers } });
@@ -12,15 +12,26 @@ export async function api(path, options = {}) {
 
 // Loads a path and tells the page whether it is loading, failed or done.
 export function useApi(path) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState({ status: path ? "loading" : "idle" });
+  const reqId = useRef(0);
   const load = useCallback(async () => {
+    if (!path) {
+      reqId.current += 1;
+      setState({ status: "idle" });
+      return;
+    }
+    const id = ++reqId.current;
     setState((s) => ({ ...s, status: "loading" }));
     try {
-      setState({ status: "ok", data: await api(path) });
+      const data = await api(path);
+      if (id === reqId.current) setState({ status: "ok", data });
     } catch (e) {
-      if (e.message !== "Signed out") setState({ status: "error", message: e.message });
+      if (id === reqId.current && e.message !== "Signed out") setState({ status: "error", message: e.message });
     }
   }, [path]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { reqId.current += 1; };
+  }, [load]);
   return { ...state, reload: load };
 }

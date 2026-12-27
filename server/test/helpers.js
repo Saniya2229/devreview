@@ -13,7 +13,7 @@ export async function startApp({ user = { login: "saniya" }, ...options } = {}) 
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const cookie = `pullora_sid=${sessions.create({ token: "tok", user }, 60000)}`;
-  return { base, store, cookie, close: () => server.close() };
+  return { base, store, sessions, cookie, close: () => server.close() };
 }
 
 export function send(base, event, payload, { secret = "whsec", raw, id = "d1", signWith = secret } = {}) {
@@ -36,3 +36,10 @@ export const summaryComment = (action, { pr = true, user = bot } = {}) => ({
   issue: { number: 1, title: "Add users", html_url: "https://github.com/saniya/a/issues/1", ...(pr ? { pull_request: { html_url: "https://github.com/saniya/a/pull/1" } } : {}) },
   comment: { id: 21, body: "Walkthrough", user, html_url: "https://github.com/c/21", created_at: "2026-12-24T10:00:00Z", updated_at: "2026-12-24T10:00:00Z" },
 });
+
+// A pretend GitHub that says which repositories the signed-in person can see.
+export const githubFetch = (names = ["saniya/a"]) => async (url) => {
+  const p = new URL(url).pathname;
+  if (p === "/user/installations") return json({ installations: [{ id: 7 }] });
+  return json({ repositories: names.map((full_name, i) => ({ id: i + 1, name: full_name.split("/")[1], full_name, private: false, language: "JS", stargazers_count: 0, owner: { login: full_name.split("/")[0] } })) });
+};

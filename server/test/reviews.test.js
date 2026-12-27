@@ -110,10 +110,10 @@ test("the setup check reports what is right and what is wrong", async () => {
     if (p === "/api/health") return json({ webhookConfigured: true });
     throw new Error(p);
   };
-  const good = await runChecks({ env, dbCheck, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events, permissions: { pull_requests: "write" } }) });
+  const good = await runChecks({ env, dbCheck, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events, permissions: { pull_requests: "write", contents: "read" } }) });
   assert.deepEqual(good.filter((r) => !r.ok), []);
   const bad = await runChecks({ env, dbCheck, fetchImpl: mock({ name: "Pullorakash", slug: "pullorakash", events: ["pull_request"], permissions: { pull_requests: "read" } }) });
-  assert.deepEqual(bad.filter((r) => !r.ok).map((r) => r.label), ["App listens to the 4 pull request events", "Pull requests permission is Read and write"]);
+  assert.deepEqual(bad.filter((r) => !r.ok).map((r) => r.label), ["App listens to the 4 pull request events", "Pull requests permission is Read and write", "Contents permission lets the agent read code"]);
   assert.match(bad.find((r) => !r.ok).hint, /issue_comment/);
   const empty = await runChecks({ env: {}, dbCheck, fetchImpl: mock({}) });
   const noTables = await runChecks({ env, fetchImpl: mock({ events }), dbCheck: async () => ({ name: "n", version: "16", tables: false }) });
