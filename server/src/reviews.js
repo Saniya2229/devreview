@@ -2,9 +2,10 @@ import { Router, json } from "express";
 import { getConfig } from "./config.js";
 import { backfillRepo } from "./backfill.js";
 import { parseComment } from "./findings.js";
+import { createMemoryChats } from "./chats.js";
 import { createMemoryPrefs } from "./prefs.js";
 
-export function createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs = createMemoryPrefs(), backfill = backfillRepo }) {
+export function createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs = createMemoryPrefs(), chats = createMemoryChats(), backfill = backfillRepo }) {
   const router = Router();
 
   // Only repositories this user can see on GitHub. Answers the request itself when that fails.
@@ -48,6 +49,35 @@ export function createReviewsRouter({ requireLogin, github, store, appAuth, sess
 
   router.get("/api/prefs", requireLogin, async (req, res) => {
     res.json({ autoReview: await prefs.get(userKey(req)) });
+  });
+
+  // Saved conversations with the review agent: one per person, pull request and finding.
+  async function chatTarget(req, res) {
+    const repo = String(req.query.repo ?? "");
+    const number = Number(req.query.number);
+    const findingId = req.query.finding === undefined ? 0 : Number(req.query.finding);
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((p) => p === "." || p === "..") || !Number.isInteger(number) || number < 1 || !Number.isInteger(findingId) || findingId < 0) {
+      res.status(400).json({ error: "repo, number and finding are needed" });
+      return null;
+    }
+    const repos = await myRepos(req, res);
+    if (!repos) return null;
+    const match = repos.find((r) => r.fullName.toLowerCase() === repo.toLowerCase());
+    if (!match) { res.status(404).json({ error: "Repository not found among your connected repositories." }); return null; }
+    return { repo: match.fullName, number, findingId };
+  }
+
+  router.get("/api/chat", requireLogin, async (req, res) => {
+    const t = await chatTarget(req, res);
+    if (t) res.json({ messages: await chats.load(userKey(req), t.repo, t.number, t.findingId) });
+  });
+
+  router.delete("/api/chat", requireLogin, async (req, res) => {
+    if (req.get("x-requested-with") !== "pullora") return res.sendStatus(403);
+    const t = await chatTarget(req, res);
+    if (!t) return;
+    await chats.clear(userKey(req), t.repo, t.number, t.findingId);
+    res.sendStatus(204);
   });
 
   router.put("/api/prefs/auto-review", requireLogin, json({ limit: "10kb" }), async (req, res) => {

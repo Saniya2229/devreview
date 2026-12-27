@@ -56,3 +56,5 @@ a.btn{display:inline-block}.boot{padding:40px;text-align:center}
 @media(max-width:1000px){.cn{grid-template-columns:minmax(0,1fr)}}
 .ft.min{background:#8ECAE6}.cb.txt{white-space:normal;line-height:1.4}
 .sel{margin-top:4px;max-width:100%;padding:10px 16px;border:2px solid #C9DCE3;border-radius:999px;background:#fff;color:#023047;font:500 15px 'DM Sans',sans-serif}
+.tool .err{color:#8A3B00}
+.btn{white-space:nowrap}

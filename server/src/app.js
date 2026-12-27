@@ -1,22 +1,26 @@
 import express from "express";
+import { createAccess } from "./access.js";
 import { agentHandler } from "./agent.js";
 import { createAppAuth } from "./appAuth.js";
 import { createRouter } from "./auth.js";
 import { appReady, getConfig, githubReady } from "./config.js";
 import { createGithub } from "./github.js";
-import { geminiStream } from "./gemini.js";
+import { createMemoryChats } from "./chats.js";
+import { geminiModel } from "./gemini.js";
 import { createReviewsRouter } from "./reviews.js";
 import { createSessions } from "./sessions.js";
+import { createTools } from "./tools.js";
 import { createMemoryPrefs } from "./prefs.js";
 import { createStore } from "./store.js";
 import { webhookHandler } from "./webhooks.js";
 
 export function createApp({
-  streamText = geminiStream,
+  model = geminiModel,
   fetchImpl = fetch,
   sessions = createSessions(),
   store = createStore(),
   prefs = createMemoryPrefs(),
+  chats = createMemoryChats(),
   storage = "memory",
   appAuth = createAppAuth({ fetchImpl }),
   backfill,
@@ -40,8 +44,10 @@ export function createApp({
   app.post("/webhooks/github", express.raw({ type: () => true, limit: "5mb" }), webhookHandler({ store }));
 
   app.use(router);
-  app.use(createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs, backfill }));
-  app.post("/agent", requireLogin, express.json({ limit: "1mb" }), agentHandler(streamText));
+  app.use(createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs, chats, backfill }));
+  const buildTools = ({ repo, number, repoSet }) => createTools({ appAuth, store, repo, number, repoSet });
+  const getRepos = createAccess({ sessions, github });
+  app.post("/agent", requireLogin, express.json({ limit: "3mb" }), agentHandler({ model, buildTools, chats, getRepos }));
 
   // Anything unexpected (for example the database being unreachable) becomes a short message,
   // never a crash and never a stack trace shown to the browser.

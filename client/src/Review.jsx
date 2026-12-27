@@ -4,7 +4,20 @@ import { api, useApi } from "./api.js";
 import { reviewLink, total } from "./util.js";
 
 const uid = () => crypto.randomUUID();
-const blank = { messages: [], steps: [], running: false, draft: "idle", draftText: null };
+const blank = { messages: [], steps: [], tools: [], running: false, loaded: false, fresh: false, draft: "idle", draftText: null };
+
+const call = (t) => `${t.name}(${Object.values(t.args ?? {}).map((v) => JSON.stringify(v)).join(", ")})`;
+function outcome(t) {
+  if (t.result == null) return "Working…";
+  if (t.result.startsWith("ERROR:")) return t.result.slice(7);
+  if (t.name === "readFile") return `Returned ${t.result.split("\n").filter((l) => /^\d+: /.test(l)).length} lines`;
+  if (t.name === "getFileDiff") return `Returned ${t.result.split("\n").length - 1} lines of changes`;
+  try {
+    const v = JSON.parse(t.result);
+    if (Array.isArray(v)) return `Returned ${v.length} ${v.length === 1 ? "item" : "items"}`;
+  } catch { /* not a list */ }
+  return "Done";
+}
 const cls = (level) => (level === "Critical" ? "crit" : level === "Major" ? "maj" : "min");
 const group = (level) => (level === "Critical" || level === "Major" ? level : "Other");
 
@@ -19,13 +32,14 @@ export default function Review({ params }) {
   const prs = list.data?.reviews ?? [];
   const wantRepo = params.get("repo"), wantNumber = Number(params.get("number"));
   const chosen = prs.find((p) => p.repo === wantRepo && p.number === wantNumber) ?? prs.find((p) => total(p) > 0) ?? prs[0] ?? null;
-  const detail = useApi(chosen ? `/api/reviews/${chosen.repo.split("/").map(encodeURIComponent).join("/")}/${chosen.number}` : "/api/reviews");
+  const detail = useApi(chosen ? `/api/reviews/${chosen.repo.split("/").map(encodeURIComponent).join("/")}/${chosen.number}` : null);
 
   const [selectedId, setSelectedId] = useState(null);
   const [filter, setFilter] = useState("All");
   const [chats, setChats] = useState({});
   const [text, setText] = useState("");
   const [problem, setProblem] = useState("");
+  const [chatError, setChatError] = useState("");
   const agents = useRef({});
   const end = useRef(null);
 
@@ -42,6 +56,15 @@ export default function Review({ params }) {
       .then((d) => setProblem(d.aiKey ? "" : "Add GEMINI_API_KEY to the .env file, then restart the server."))
       .catch(() => setProblem("Server not reachable. Run “npm run server”, then reload."));
   }, []);
+  const chatQuery = chosen && selected ? `repo=${encodeURIComponent(chosen.repo)}&number=${chosen.number}&finding=${selected.id}` : null;
+  useEffect(() => {
+    if (!chatQuery || chats[key]?.loaded) return undefined;
+    let cancelled = false;
+    api(`/api/chat?${chatQuery}`)
+      .then(({ messages }) => { if (!cancelled) patch(key, (c) => (c.loaded ? c : { ...c, loaded: true, messages: messages.map((m, i) => ({ id: `saved${i}`, ...m })) })); })
+      .catch(() => { if (!cancelled) patch(key, (c) => ({ ...c, loaded: true })); });
+    return () => { cancelled = true; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSelectedId(null); setFilter("All"); }, [chosen?.repo, chosen?.number]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [chat.messages, chat.steps, chat.draft]);
 
@@ -50,13 +73,22 @@ export default function Review({ params }) {
     const f = selected, k = key, question = text.trim();
     if (!f || !question || chat.running) return;
     setText("");
-    const agent = (agents.current[k] ??= new HttpAgent({ url: "/agent", threadId: uid() }));
+    const agent = (agents.current[k] ??= new HttpAgent({
+      url: "/agent", threadId: uid(),
+      initialMessages: chat.messages.map(({ id, role, content }) => ({ id, role, content })),
+    }));
+    // Old tool results can be long, and the server does not need them again.
+    agent.setMessages(agent.messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content));
     agent.addMessage({ id: uid(), role: "user", content: question });
-    patch(k, (c) => ({ ...c, messages: [...agent.messages], steps: [], running: true, draft: "idle", draftText: null }));
+    setChatError("");
+    patch(k, (c) => ({ ...c, messages: [...agent.messages], steps: [], tools: [], running: true, fresh: true, draft: "idle", draftText: null }));
     const finding = { file: f.path ?? "", line: f.line, title: f.title, severity: f.severity, category: f.category ?? "", body: f.body };
     try {
-      await agent.runAgent({ forwardedProps: { finding } }, {
-        onMessagesChanged: ({ messages }) => patch(k, (c) => ({ ...c, messages: [...messages] })),
+      await agent.runAgent({ forwardedProps: { finding, pr: { repo: chosen.repo, number: chosen.number, findingId: f.id } } }, {
+        onMessagesChanged: ({ messages }) => patch(k, (c) => ({ ...c, messages: messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content) })),
+        onToolCallStartEvent: ({ event }) => patch(k, (c) => ({ ...c, tools: [...c.tools, { id: event.toolCallId, name: event.toolCallName, args: null, result: null }] })),
+        onToolCallEndEvent: ({ event, toolCallArgs }) => patch(k, (c) => ({ ...c, tools: c.tools.map((t) => (t.id === event.toolCallId ? { ...t, args: toolCallArgs } : t)) })),
+        onToolCallResultEvent: ({ event }) => patch(k, (c) => ({ ...c, tools: c.tools.map((t) => (t.id === event.toolCallId ? { ...t, result: event.content } : t)) })),
         onStepStartedEvent: ({ event }) => patch(k, (c) => ({ ...c, steps: [...c.steps, { name: event.stepName, done: false }] })),
         onStepFinishedEvent: ({ event }) => patch(k, (c) => ({ ...c, steps: c.steps.map((s) => (s.name === event.stepName ? { ...s, done: true } : s)) })),
       });
@@ -72,9 +104,19 @@ export default function Review({ params }) {
   const shown = findings.filter((f) => filter === "All" || group(f.severity) === filter);
   const visible = chat.messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
   const lastUser = visible.map((m) => m.role).lastIndexOf("user");
-  const answered = !chat.running && visible.length > lastUser + 1 && visible[visible.length - 1].role === "assistant";
+  const answered = chat.fresh && !chat.running && visible.length > lastUser + 1 && visible[visible.length - 1].role === "assistant";
   const draft = chat.draftText ?? (selected ? `Thanks, I will look into this: ${selected.title}` : "");
   const setDraft = (s) => patch(key, (c) => ({ ...c, draft: s }));
+  async function clearChat() {
+    setChatError("");
+    try {
+      await api(`/api/chat?${chatQuery}`, { method: "DELETE" });
+      delete agents.current[key];
+      setChats((all) => ({ ...all, [key]: { ...blank, loaded: true } }));
+    } catch (e) {
+      if (e.message !== "Signed out") setChatError(`Could not clear the chat: ${e.message}`);
+    }
+  }
   const busy = list.status === "loading" && !list.data;
 
   return (
@@ -123,14 +165,26 @@ export default function Review({ params }) {
       </section>
 
       <aside className="card ag" aria-label="Review agent">
-        <div><h2>Review agent</h2><div className="mut">{selected ? `Talking about: ${selected.title}` : "Pick a finding to talk about it."}</div></div>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+          <div><h2>Review agent</h2><div className="mut">{selected ? `Talking about: ${selected.title}` : "Pick a finding to talk about it."}</div></div>
+          {visible.length > 0 && <button className="btn sm alt" onClick={clearChat} disabled={chat.running}>Clear chat</button>}
+        </div>
+        {chatError && <p role="alert" className="warn" style={{ margin: 0 }}>{chatError}</p>}
         <div className="chat" aria-live="polite">
-          {selected && visible.length === 0 && <p className="mut">Ask a question about this finding. Try “Explain this simply”. I use CodeRabbit’s comment to answer.</p>}
+          {selected && visible.length === 0 && <p className="mut">Ask a question about this finding. Try “Explain this simply”. I read the code of this pull request, then answer.</p>}
           {visible.map((m, i) => (
             <div key={m.id} style={{ display: "contents" }}>
               <div className={m.role === "user" ? "bu" : "ba"}>{m.role === "user" ? m.content : <Rich text={m.content} />}</div>
               {i === lastUser && chat.steps.length > 0 && (
-                <div className="tl">{chat.steps.map((s) => <div key={s.name}><i className={"dn" + (s.done ? "" : " run")} />{s.name}</div>)}</div>
+                <>
+                  <div className="tl">{chat.steps.map((s) => <div key={s.name}><i className={"dn" + (s.done ? "" : " run")} />{s.name}</div>)}</div>
+                  {chat.tools.map((t) => (
+                    <div key={t.id} className="tool">
+                      <code>{call(t)}</code>
+                      <div className={"mut" + (t.result?.startsWith("ERROR:") ? " err" : "")}>{outcome(t)}</div>
+                    </div>
+                  ))}
+                </>
               )}
             </div>
           ))}
@@ -159,8 +213,8 @@ export default function Review({ params }) {
           <div ref={end} />
         </div>
         <form className="ask" onSubmit={send}>
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask about this finding" aria-label="Ask about this finding" disabled={chat.running || !selected} />
-          <button className="go" disabled={chat.running || !selected || !text.trim()} aria-label="Send">
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask about this finding" aria-label="Ask about this finding" disabled={chat.running || !selected || !chat.loaded} />
+          <button className="go" disabled={chat.running || !selected || !chat.loaded || !text.trim()} aria-label="Send">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
           </button>
         </form>

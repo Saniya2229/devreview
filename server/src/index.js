@@ -9,6 +9,7 @@ try {
 const { createApp } = await import("./app.js");
 const { createDb, explainDbError, migrate } = await import("./db.js");
 const { createDbPrefs, createMemoryPrefs } = await import("./prefs.js");
+const { createDbChats, createMemoryChats } = await import("./chats.js");
 const { createDbStore } = await import("./dbStore.js");
 const { createSessions } = await import("./sessions.js");
 const { createStore } = await import("./store.js");
@@ -39,6 +40,7 @@ const server = createApp({
   sessions,
   store: db ? createDbStore(db) : createStore(),
   prefs: db ? createDbPrefs(db) : createMemoryPrefs(),
+  chats: db ? createDbChats(db) : createMemoryChats(),
   storage: db ? "database" : "memory",
 }).listen(port, "127.0.0.1", (error) => {
   if (error) throw error;

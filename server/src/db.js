@@ -25,6 +25,17 @@ const MIGRATIONS = [
         created_at timestamptz, updated_at timestamptz, UNIQUE (pr_id, kind, gh_id));
     `,
   },
+  {
+    id: "002_chat_messages",
+    sql: `
+      CREATE TABLE chat_messages (
+        id bigserial PRIMARY KEY, github_id bigint NOT NULL REFERENCES users(github_id) ON DELETE CASCADE,
+        repo_lc text NOT NULL, pr_number integer NOT NULL, finding_id bigint NOT NULL DEFAULT 0,
+        role text NOT NULL CHECK (role IN ('user', 'assistant')), content text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now());
+      CREATE INDEX chat_messages_lookup ON chat_messages (github_id, repo_lc, pr_number, finding_id, id);
+    `,
+  },
 ];
 
 // Neon gives "sslmode=require". Newer pg versions warn about that word, so say what it means.
