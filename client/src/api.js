@@ -11,27 +11,23 @@ export async function api(path, options = {}) {
 }
 
 // Loads a path and tells the page whether it is loading, failed or done.
+// Pass null to load nothing. An older, slower answer can never replace a newer one.
 export function useApi(path) {
-  const [state, setState] = useState({ status: path ? "loading" : "idle" });
-  const reqId = useRef(0);
+  const [state, setState] = useState({ path, status: path ? "loading" : "idle" });
+  const latest = useRef(0);
   const load = useCallback(async () => {
-    if (!path) {
-      reqId.current += 1;
-      setState({ status: "idle" });
-      return;
-    }
-    const id = ++reqId.current;
-    setState((s) => ({ ...s, status: "loading" }));
+    const id = ++latest.current;
+    if (!path) { setState({ path, status: "idle" }); return; }
+    setState((s) => ({ path, status: "loading", data: s.path === path ? s.data : undefined }));
     try {
       const data = await api(path);
-      if (id === reqId.current) setState({ status: "ok", data });
+      if (id === latest.current) setState({ path, status: "ok", data });
     } catch (e) {
-      if (id === reqId.current && e.message !== "Signed out") setState({ status: "error", message: e.message });
+      if (id === latest.current && e.message !== "Signed out") setState({ path, status: "error", message: e.message });
     }
   }, [path]);
-  useEffect(() => {
-    load();
-    return () => { reqId.current += 1; };
-  }, [load]);
-  return { ...state, reload: load };
+  useEffect(() => { load(); }, [load]);
+  // Anything left over from another path is hidden at once.
+  const mine = state.path === path;
+  return { status: mine ? state.status : path ? "loading" : "idle", data: mine ? state.data : undefined, message: mine ? state.message : undefined, reload: load };
 }

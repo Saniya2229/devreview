@@ -27,6 +27,15 @@ export const toolDefinitions = [
     description: "Shows what this pull request changed in one file (the added and removed lines).",
     parametersJsonSchema: { type: "object", properties: { path: { type: "string", description: "File path inside the repository" } }, required: ["path"] },
   },
+  {
+    name: "draftReply",
+    description: "Writes a short reply to CodeRabbit's comment for the person to read. It is NOT posted: the person must approve it first. Use it only when the person asks for a reply or comment.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { text: { type: "string", description: "The reply: 1 to 3 short, polite sentences, written as the developer" } },
+      required: ["text"],
+    },
+  },
   { name: "listFindings", description: "Lists all CodeRabbit findings (severity, file, line, title) of this pull request.", parametersJsonSchema: none },
   { name: "listReviews", description: "Lists the person's recent pull requests that have CodeRabbit reviews.", parametersJsonSchema: none },
 ];
@@ -45,7 +54,7 @@ function explain(error) {
   return `ERROR: ${error.message}`;
 }
 
-export function createTools({ appAuth, store, repo, number, repoSet }) {
+export function createTools({ appAuth, store, repo, number, repoSet, findingId = 0 }) {
   let token, headRef;
 
   async function install() {
@@ -88,6 +97,15 @@ export function createTools({ appAuth, store, repo, number, repoSet }) {
       if (!file.patch) throw Object.assign(new Error("GitHub has no text changes to show for this file (binary or too large)"), { plain: true });
       const patch = file.patch.length > MAX_PATCH ? file.patch.slice(0, MAX_PATCH) + "\n... (cut)" : file.patch;
       return `${clean} (${file.status}, +${file.additions} -${file.deletions}):\n${patch}`;
+    },
+
+    // Only writes the draft text. Nothing is sent to GitHub: the person approves in the browser.
+    async draftReply({ text }) {
+      const reply = typeof text === "string" ? text.trim() : "";
+      if (!findingId) throw Object.assign(new Error("pick a finding first, then ask for a reply"), { plain: true });
+      if (!reply) throw Object.assign(new Error("the reply text is empty"), { plain: true });
+      if (reply.length > 2000) throw Object.assign(new Error("the reply is too long (2000 letters at most)"), { plain: true });
+      return "Draft saved for the person to read. It has NOT been posted. Tell them they can Approve, Edit or Reject it below.";
     },
 
     async listFindings() {

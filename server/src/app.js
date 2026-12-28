@@ -6,6 +6,7 @@ import { createRouter } from "./auth.js";
 import { appReady, getConfig, githubReady } from "./config.js";
 import { createGithub } from "./github.js";
 import { createMemoryChats } from "./chats.js";
+import { createMemoryReplies } from "./replies.js";
 import { geminiModel } from "./gemini.js";
 import { createReviewsRouter } from "./reviews.js";
 import { createSessions } from "./sessions.js";
@@ -21,6 +22,7 @@ export function createApp({
   store = createStore(),
   prefs = createMemoryPrefs(),
   chats = createMemoryChats(),
+  replies = createMemoryReplies(),
   storage = "memory",
   appAuth = createAppAuth({ fetchImpl }),
   backfill,
@@ -44,8 +46,8 @@ export function createApp({
   app.post("/webhooks/github", express.raw({ type: () => true, limit: "5mb" }), webhookHandler({ store }));
 
   app.use(router);
-  app.use(createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs, chats, backfill }));
-  const buildTools = ({ repo, number, repoSet }) => createTools({ appAuth, store, repo, number, repoSet });
+  app.use(createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs, chats, replies, backfill }));
+  const buildTools = ({ repo, number, repoSet, findingId }) => createTools({ appAuth, store, repo, number, repoSet, findingId });
   const getRepos = createAccess({ sessions, github });
   app.post("/agent", requireLogin, express.json({ limit: "3mb" }), agentHandler({ model, buildTools, chats, getRepos }));
 

@@ -41,6 +41,21 @@ export function createGithub(fetchImpl = fetch) {
 
     getUser: (token) => api("/user", token),
 
+    // Posts a reply under one of the review comments, as the signed-in person.
+    async postReply(token, repo, number, commentId, body) {
+      const res = await fetchImpl(`${API}/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "pullora", "Content-Type": "application/json" },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) {
+        const detail = await res.json().then((d) => String(d.message ?? ""), () => "");
+        throw Object.assign(new Error(`GitHub answered ${res.status}`), { status: res.status, detail });
+      }
+      const data = await res.json();
+      return { id: data.id, url: data.html_url };
+    },
+
     // Only repositories where the app is installed AND this user has access.
     async listRepos(token) {
       const repos = new Map();

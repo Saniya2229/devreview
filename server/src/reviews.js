@@ -4,8 +4,9 @@ import { backfillRepo } from "./backfill.js";
 import { parseComment } from "./findings.js";
 import { createMemoryChats } from "./chats.js";
 import { createMemoryPrefs } from "./prefs.js";
+import { createMemoryReplies } from "./replies.js";
 
-export function createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs = createMemoryPrefs(), chats = createMemoryChats(), backfill = backfillRepo }) {
+export function createReviewsRouter({ requireLogin, github, store, appAuth, sessions, prefs = createMemoryPrefs(), chats = createMemoryChats(), replies = createMemoryReplies(), backfill = backfillRepo }) {
   const router = Router();
 
   // Only repositories this user can see on GitHub. Answers the request itself when that fails.
@@ -78,6 +79,63 @@ export function createReviewsRouter({ requireLogin, github, store, appAuth, sess
     if (!t) return;
     await chats.clear(userKey(req), t.repo, t.number, t.findingId);
     res.sendStatus(204);
+  });
+
+  // The only place where Pullora writes to GitHub. It runs only when the person presses Approve.
+  const posting = new Set();
+  const MAX_PER_HOUR = 20;
+  router.post("/api/replies", requireLogin, json({ limit: "20kb" }), async (req, res) => {
+    if (req.get("x-requested-with") !== "pullora") return res.sendStatus(403);
+    const { repo, number, findingId, text } = req.body ?? {};
+    const body = typeof text === "string" ? text.trim() : "";
+    const goodRepo = typeof repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(repo) && !repo.split("/").some((p) => p === "." || p === "..");
+    if (!goodRepo || !Number.isInteger(number) || number < 1 || !Number.isInteger(findingId) || findingId < 1) {
+      return res.status(400).json({ error: "repo, number and findingId are needed" });
+    }
+    if (!body) return res.status(400).json({ error: "The reply is empty." });
+    if (body.length > 2000) return res.status(400).json({ error: "The reply is too long (2000 letters at most)." });
+
+    const repos = await myRepos(req, res);
+    if (!repos) return;
+    const match = repos.find((r) => r.fullName.toLowerCase() === repo.toLowerCase());
+    if (!match) return res.status(404).json({ error: "Repository not found among your connected repositories." });
+    const pr = await store.get(match.fullName, number);
+    if (!pr?.items.some((i) => i.kind === "inline" && i.id === findingId)) {
+      return res.status(404).json({ error: "That CodeRabbit comment is not saved for this pull request." });
+    }
+
+    const who = userKey(req);
+    const already = await replies.find(who, match.fullName, number, findingId, body);
+    if (already) return res.json({ ok: true, duplicate: true, ...already });
+
+    const lock = `${who}|${match.fullName.toLowerCase()}|${number}|${findingId}`;
+    if (posting.has(lock)) return res.status(409).json({ error: "This reply is already being posted. Wait a moment." });
+    if ((await replies.count(who, 3600000)) >= MAX_PER_HOUR) {
+      return res.status(429).json({ error: `You have posted ${MAX_PER_HOUR} replies in the last hour. Try again later.` });
+    }
+    posting.add(lock);
+    try {
+      const posted = await github.postReply(req.session.token, match.fullName, number, findingId, body);
+      try {
+        await replies.record(who, req.session.user.login, match.fullName, number, findingId, body, posted);
+      } catch (error) { console.error("[reply] posted, but could not be recorded:", error.message); }
+      console.log(`[reply] posted to ${match.fullName}#${number} (comment ${findingId})`);
+      res.json({ ok: true, duplicate: false, ...posted });
+    } catch (error) {
+      if (error.status === 401) {
+        sessions.destroy(req.session.id);
+        return res.status(401).json({ error: "session_expired" });
+      }
+      console.error(`[reply] GitHub refused (${error.status}):`, error.detail || error.message);
+      const known = {
+        403: "GitHub refused to post the reply. The app needs the Pull requests permission set to Read and write, and you need access to this repository.",
+        404: "GitHub could not find that comment. It may have been deleted.",
+        422: `GitHub did not accept this reply.${error.detail ? " " + error.detail : ""}`,
+      };
+      res.status(known[error.status] ? error.status : 502).json({ error: known[error.status] ?? "GitHub could not post the reply. Try again in a moment." });
+    } finally {
+      posting.delete(lock);
+    }
   });
 
   router.put("/api/prefs/auto-review", requireLogin, json({ limit: "10kb" }), async (req, res) => {

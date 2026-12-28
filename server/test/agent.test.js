@@ -57,7 +57,7 @@ test("reads the real code first, shows the steps and streams the answer", async 
     assert.deepEqual(seen.tools.map((t) => [t.name, t.args]), [["readFile", { path: "users.js", from: 1, to: 13 }]]);
     assert.match(seen.tools[0].result, /^users\.js, lines 1 to 13 of 30:\n1: code 1/);
     assert.ok(model.seen[0].system.includes("CODE:\nusers.js, lines 1 to 13") && model.seen[0].system.includes("Stop before scores.length."));
-    assert.deepEqual(model.seen[0].tools, ["readFile", "getFileDiff", "listFindings", "listReviews"]);
+    assert.deepEqual(model.seen[0].tools, ["readFile", "getFileDiff", "draftReply", "listFindings", "listReviews"]);
     assert.equal(seen.answer, "Use <.");
     assert.deepEqual(await chats.load(1, "saniya/a", 1, 7), [{ role: "user", content: "Explain this simply" }, { role: "assistant", content: "Use <." }]);
   } finally { app.close(); }
@@ -95,7 +95,7 @@ test("the model must answer after a few rounds of tools", async () => {
   const model = scripted(evs(callOf("listFindings")), evs(callOf("listFindings")), evs(callOf("listFindings")), evs(say("Final.")));
   const { seen, app } = await run(model);
   try {
-    assert.deepEqual(model.seen.map((s) => s.tools.length), [4, 4, 4, 0]);
+    assert.deepEqual(model.seen.map((s) => s.tools.length), [5, 5, 5, 0]);
     assert.equal(seen.answer, "Final.");
   } finally { app.close(); }
 });
@@ -117,7 +117,7 @@ test("if the model refuses the tools, it still answers without them", async () =
   const model = { async *generate(args) { seenTools.push(args.tools.length); if (args.tools.length) throw Object.assign(new Error("bad schema"), { status: 400 }); yield say("Plain answer."); } };
   const { seen, app } = await run(model);
   try {
-    assert.deepEqual(seenTools, [4, 0]);
+    assert.deepEqual(seenTools, [5, 0]);
     assert.equal(seen.answer, "Plain answer.");
   } finally { app.close(); }
 });
