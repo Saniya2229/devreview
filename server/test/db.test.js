@@ -38,7 +38,7 @@ test("secrets are encrypted and cannot be read with another key", () => {
 });
 
 test("migrations create the tables once", { skip }, async () => {
-  assert.deepEqual(await migrate(db), ["001_init", "002_chat_messages"]);
+  assert.deepEqual(await migrate(db), ["001_init", "002_chat_messages", "003_posted_replies"]);
   assert.deepEqual(await migrate(db), []);
 });
 

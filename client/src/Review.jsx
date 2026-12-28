@@ -4,12 +4,13 @@ import { api, useApi } from "./api.js";
 import { reviewLink, total } from "./util.js";
 
 const uid = () => crypto.randomUUID();
-const blank = { messages: [], steps: [], tools: [], running: false, loaded: false, fresh: false, draft: "idle", draftText: null };
+const blank = { messages: [], steps: [], tools: [], running: false, loaded: false, fresh: false, draft: "idle", draftText: null, draftError: "", postedUrl: null };
 
-const call = (t) => `${t.name}(${Object.values(t.args ?? {}).map((v) => JSON.stringify(v)).join(", ")})`;
+const call = (t) => (t.name === "draftReply" ? "draftReply(…)" : `${t.name}(${Object.values(t.args ?? {}).map((v) => JSON.stringify(v)).join(", ")})`);
 function outcome(t) {
   if (t.result == null) return "Working…";
   if (t.result.startsWith("ERROR:")) return t.result.slice(7);
+  if (t.name === "draftReply") return "Draft ready below, not posted yet";
   if (t.name === "readFile") return `Returned ${t.result.split("\n").filter((l) => /^\d+: /.test(l)).length} lines`;
   if (t.name === "getFileDiff") return `Returned ${t.result.split("\n").length - 1} lines of changes`;
   try {
@@ -43,7 +44,7 @@ export default function Review({ params }) {
   const agents = useRef({});
   const end = useRef(null);
 
-  const pr = chosen && detail.status === "ok" && detail.data.number === chosen.number ? detail.data : null;
+  const pr = chosen && detail.status === "ok" && detail.data.number === chosen.number && detail.data.repo.toLowerCase() === chosen.repo.toLowerCase() ? detail.data : null;
   const findings = (pr?.items ?? []).filter((i) => i.kind === "inline").map((i) => ({ ...i.finding, id: i.id, path: i.path, line: i.line, body: i.body, url: i.url }));
   const selected = findings.find((f) => f.id === selectedId) ?? findings[0] ?? null;
   const key = selected ? `${chosen.repo}#${chosen.number}:${selected.id}` : "none";
@@ -68,9 +69,8 @@ export default function Review({ params }) {
   useEffect(() => { setSelectedId(null); setFilter("All"); }, [chosen?.repo, chosen?.number]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [chat.messages, chat.steps, chat.draft]);
 
-  async function send(e) {
-    e.preventDefault();
-    const f = selected, k = key, question = text.trim();
+  async function ask(question) {
+    const f = selected, k = key;
     if (!f || !question || chat.running) return;
     setText("");
     const agent = (agents.current[k] ??= new HttpAgent({
@@ -81,7 +81,7 @@ export default function Review({ params }) {
     agent.setMessages(agent.messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content));
     agent.addMessage({ id: uid(), role: "user", content: question });
     setChatError("");
-    patch(k, (c) => ({ ...c, messages: [...agent.messages], steps: [], tools: [], running: true, fresh: true, draft: "idle", draftText: null }));
+    patch(k, (c) => ({ ...c, messages: [...agent.messages], steps: [], tools: [], running: true, fresh: true, draft: "idle", draftText: null, draftError: "", postedUrl: null }));
     const finding = { file: f.path ?? "", line: f.line, title: f.title, severity: f.severity, category: f.category ?? "", body: f.body };
     try {
       await agent.runAgent({ forwardedProps: { finding, pr: { repo: chosen.repo, number: chosen.number, findingId: f.id } } }, {
@@ -104,9 +104,23 @@ export default function Review({ params }) {
   const shown = findings.filter((f) => filter === "All" || group(f.severity) === filter);
   const visible = chat.messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
   const lastUser = visible.map((m) => m.role).lastIndexOf("user");
-  const answered = chat.fresh && !chat.running && visible.length > lastUser + 1 && visible[visible.length - 1].role === "assistant";
-  const draft = chat.draftText ?? (selected ? `Thanks, I will look into this: ${selected.title}` : "");
+  // The agent writes a draft with its draftReply tool. Nothing reaches GitHub until Approve.
+  const draftTool = chat.tools.findLast((t) => t.name === "draftReply" && t.args?.text && t.result && !t.result.startsWith("ERROR:"));
+  const showDraft = chat.fresh && !chat.running && draftTool && chat.draft !== "rejected";
+  const draft = chat.draftText ?? draftTool?.args.text ?? "";
   const setDraft = (s) => patch(key, (c) => ({ ...c, draft: s }));
+  async function approve() {
+    const k = key, reply = draft.trim();
+    if (!reply) { patch(k, (c) => ({ ...c, draftError: "The reply is empty." })); return; }
+    patch(k, (c) => ({ ...c, draft: "posting", draftError: "" }));
+    try {
+      const body = JSON.stringify({ repo: chosen.repo, number: chosen.number, findingId: selected.id, text: reply });
+      const r = await api("/api/replies", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      patch(k, (c) => ({ ...c, draft: "posted", postedUrl: r.url }));
+    } catch (e) {
+      if (e.message !== "Signed out") patch(k, (c) => ({ ...c, draft: "idle", draftError: e.message }));
+    }
+  }
   async function clearChat() {
     setChatError("");
     try {
@@ -188,23 +202,24 @@ export default function Review({ params }) {
               )}
             </div>
           ))}
-          {answered && chat.draft !== "rejected" && (
+          {showDraft && (
             <div className="dr">
               <div className="mut">Draft reply for GitHub, posted only after you approve</div>
-              {chat.draft === "edit" ? (
+              {chat.draft === "posted" ? (
+                <div role="status">Posted to GitHub. {chat.postedUrl && <a href={chat.postedUrl} target="_blank" rel="noreferrer"><b>View reply</b></a>}</div>
+              ) : chat.draft === "edit" ? (
                 <>
                   <textarea aria-label="Edit draft reply" value={draft} onChange={(e) => patch(key, (c) => ({ ...c, draftText: e.target.value }))} />
                   <div><button className="btn sm" onClick={() => setDraft("idle")}>Save</button></div>
                 </>
-              ) : chat.draft === "approved" ? (
-                <div role="status">Approved. Nothing was sent to GitHub yet: posting arrives in Phase 7.</div>
               ) : (
                 <>
                   <div>{draft}</div>
+                  {chat.draftError && <p role="alert" className="warn" style={{ margin: 0 }}>{chat.draftError}</p>}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button className="btn sm" onClick={() => setDraft("approved")}>Approve</button>
-                    <button className="btn sm alt" onClick={() => setDraft("edit")}>Edit</button>
-                    <button className="btn sm alt" style={{ border: 0 }} onClick={() => setDraft("rejected")}>Reject</button>
+                    <button className="btn sm" onClick={approve} disabled={chat.draft === "posting"}>{chat.draft === "posting" ? "Posting…" : "Approve"}</button>
+                    <button className="btn sm alt" onClick={() => setDraft("edit")} disabled={chat.draft === "posting"}>Edit</button>
+                    <button className="btn sm alt" style={{ border: 0 }} onClick={() => setDraft("rejected")} disabled={chat.draft === "posting"}>Reject</button>
                   </div>
                 </>
               )}
@@ -212,7 +227,10 @@ export default function Review({ params }) {
           )}
           <div ref={end} />
         </div>
-        <form className="ask" onSubmit={send}>
+        {selected && (
+          <div><button className="btn sm alt" onClick={() => ask("Please draft a short, polite reply to CodeRabbit about this finding.")} disabled={chat.running || !chat.loaded}>Draft a reply</button></div>
+        )}
+        <form className="ask" onSubmit={(e) => { e.preventDefault(); ask(text.trim()); }}>
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask about this finding" aria-label="Ask about this finding" disabled={chat.running || !selected || !chat.loaded} />
           <button className="go" disabled={chat.running || !selected || !chat.loaded || !text.trim()} aria-label="Send">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>

@@ -46,7 +46,7 @@ test("asks for the key when it is missing", async () => {
 });
 
 test("tool descriptions are valid for Gemini", () => {
-  assert.deepEqual(toolDefinitions.map((t) => t.name), ["readFile", "getFileDiff", "listFindings", "listReviews"]);
+  assert.deepEqual(toolDefinitions.map((t) => t.name), ["readFile", "getFileDiff", "draftReply", "listFindings", "listReviews"]);
   for (const t of toolDefinitions) {
     assert.match(t.name, /^[a-zA-Z_][\w.-]{0,63}$/);
     assert.ok(t.description.length > 10);
